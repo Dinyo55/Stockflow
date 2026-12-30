@@ -6,7 +6,7 @@ input,select{font:inherit;padding:8px;width:100%;box-sizing:border-box}.f{displa
 .s{overflow-x:auto}table{border-collapse:collapse;white-space:nowrap}td,th{padding:8px;border-bottom:1px solid #8886;text-align:right}
 td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:Canvas}.p{color:#2a9d68;font-weight:700}</style></head><body>
 <h1>Stock screener</h1><p id="info">Loading…</p>
-<div class="f"><label>Beta<input id="beta" type="number" step="0.1" value="1"></label><label>Within ±<input id="tol" type="number" step="0.05" value="0.1"></label>
+<div class="f"><label>Index<select id="idx"><option value="">All loaded</option></select></label><label>Maximum share price<input id="max" type="number" placeholder="Any"></label><label>Beta<input id="beta" type="number" step="0.1" value="1"></label><label>Within ±<input id="tol" type="number" step="0.05" value="0.1"></label>
 <label>Return period<select id="per"><option value="r3">3 months</option><option value="r6">6 months</option><option value="r12" selected>1 year</option></select></label>
 <label>Show<select id="show"><option value="all">All stocks</option><option value="pass">Passes only</option><option value="div">Dividend passes</option></select></label></div>
 <div class="s" id="out"></div>
@@ -15,14 +15,14 @@ td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:
 <script>
 const $=i=>document.getElementById(i);let data=[];
 const passed=s=>s.type==='bank'?s.passed==='2/2':parseInt(s.passed)>=4;
-const cols=[['Stock',s=>s.ticker],['Result',s=>(passed(s)?'Pass ':'Fail ')+(s.passed||'')],['Dividend',s=>s.dividend?'Yes':'No'],['Beta',s=>s.beta?.toFixed(2)],['Return %',s=>s[$('per').value]],['Value',s=>s.candidate?'Yes':'No'],['Margin of safety %',s=>s.safety_margin_pct],['ROE %',s=>s.roe_pct],['ROIC %',s=>s.roic_pct],['Debt/EBITDA',s=>s.net_debt_ebitda],['F-score',s=>s.f_score],['Z-score',s=>s.z_score],['M-score',s=>s.m_score],['Accruals %',s=>s.accruals_pct]];
-function draw(){const b=+$('beta').value,t=+$('tol').value,w=$('show').value,k=$('per').value;
-const list=data.filter(s=>typeof s.beta==='number'&&Math.abs(s.beta-b)<=t+1e-9&&(w==='all'||passed(s)&&(w==='pass'||s.dividend))).sort((x,y)=>(y[k]??-1e9)-(x[k]??-1e9));
+const cols=[['Stock',s=>s.ticker],['Price',s=>s.price+' '+(s.currency||'')],['Result',s=>(passed(s)?'Pass ':'Fail ')+(s.passed||'')],['Dividend',s=>s.dividend?'Yes':'No'],['Beta',s=>s.beta?.toFixed(2)],['Return %',s=>s[$('per').value]],['Value',s=>s.candidate?'Yes':'No'],['Margin of safety %',s=>s.safety_margin_pct],['ROE %',s=>s.roe_pct],['ROIC %',s=>s.roic_pct],['Debt/EBITDA',s=>s.net_debt_ebitda],['F-score',s=>s.f_score],['Z-score',s=>s.z_score],['M-score',s=>s.m_score],['Accruals %',s=>s.accruals_pct]];
+function draw(){const b=parseFloat($('beta').value),t=+$('tol').value,w=$('show').value,k=$('per').value;
+const ix=$('idx').value,mx=parseFloat($('max').value);const list=data.filter(s=>(!ix||s.indices?.includes(ix))&&!(s.price>mx)&&(isNaN(b)||typeof s.beta==='number')&&(isNaN(b)||Math.abs(s.beta-b)<=t+1e-9)&&(w==='all'||passed(s)&&(w==='pass'||s.dividend))).sort((x,y)=>(y[k]??-1e9)-(x[k]??-1e9));
 const table=document.createElement('table');const h=table.insertRow();cols.forEach(c=>{const th=document.createElement('th');th.textContent=c[0];h.append(th)});
-list.forEach(s=>{const r=table.insertRow();cols.forEach((c,i)=>{const d=r.insertCell();d.textContent=c[1](s)??'–';if(i===1&&passed(s))d.className='p'})});
+list.forEach(s=>{const r=table.insertRow();cols.forEach((c,i)=>{const d=r.insertCell();d.textContent=c[1](s)??'–';if(i===2&&passed(s))d.className='p'})});
 $('out').replaceChildren(list.length?table:'No stocks match.')}
-function use(j){data=j.stocks;$('info').textContent=`${data.length} stocks, updated ${j.updated}`;draw()}
-['beta','tol','per','show'].forEach(i=>$(i).oninput=draw);
+function use(j){data=j.stocks;$('idx').length=1;[...new Set(data.flatMap(s=>s.indices||[]))].forEach(n=>$('idx').add(new Option(n,n)));$('info').textContent=`${data.length} stocks, updated ${j.updated}`;draw()}
+['idx','max','beta','tol','per','show'].forEach(i=>$(i).oninput=draw);
 $('file').onchange=async e=>{try{use(JSON.parse(await e.target.files[0].text()))}catch{$('info').textContent='That file is not a results.json file.'}};
 fetch('results.json',{cache:'no-cache'}).then(r=>r.json()).then(use).catch(()=>$('info').textContent='No results yet. Run the update workflow on GitHub.');
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');

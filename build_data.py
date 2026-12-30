@@ -1,13 +1,64 @@
 """Screen the S&P 500 and write results.json for the app."""
-import io, json, math, time, urllib.request
+import io, json, math, os, time, urllib.request
 import pandas as pd, yfinance as yf
 from stock_screener import screen, row
 
-def sp500():
-    req = urllib.request.Request("https://en.wikipedia.org/wiki/List_of_S%26P_500_companies",
-                                 headers={"User-Agent": "Mozilla/5.0"})
+WIKI = "https://en.wikipedia.org/wiki/"
+NIKKEI = "https://indexes.nikkei.co.jp/en/nkave/index/component"
+INDICES = {  # region: {menu name: (page, suffix Yahoo needs)}
+    "USA": {"S&P 500 (large US)": (WIKI + "List_of_S%26P_500_companies", ""),
+            "S&P 400 (mid US)": (WIKI + "List_of_S%26P_400_companies", ""),
+            "S&P 600 (small US)": (WIKI + "List_of_S%26P_600_companies", ""),
+            "Nasdaq-100": (WIKI + "Nasdaq-100", "")},
+    "Europe": {"FTSE 100 (UK)": (WIKI + "FTSE_100_Index", ".L"),
+               "FTSE 250 (UK)": (WIKI + "FTSE_250_Index", ".L"),
+               "DAX (Germany)": (WIKI + "DAX", ".DE"),
+               "AEX (Netherlands)": (WIKI + "AEX_index", ".AS")},
+    "Asia": {"Nikkei 225 (Japan)": (NIKKEI, ".T"),
+             "KOSPI 200 (South Korea)": (WIKI + "KOSPI_200", ".KS")},
+}
+DAY = {"Saturday": "USA", "Sunday": "Europe", "Monday": "Asia"}
+REGION = os.environ.get("REGION") or DAY.get(time.strftime("%A"), "USA")
+
+def symbol(x, suffix):
+    x = str(x).strip().upper()
+    if suffix == ".KS":
+        x = x.split(".")[0].zfill(6)
+    if suffix and x.endswith(suffix):
+        return x
+    return x.rstrip(".").replace(".", "-") + suffix
+
+def members(url, suffix):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     html = urllib.request.urlopen(req).read().decode()
-    return [s.replace(".", "-") for s in pd.read_html(io.StringIO(html))[0]["Symbol"]]
+    found = []
+    for table in pd.read_html(io.StringIO(html), converters={"Symbol": str, "Code": str}):
+        for col in ("Symbol", "Ticker", "Code", "Ticker symbol"):
+            if col in table.columns:
+                part = [symbol(x, suffix) for x in table[col].dropna()]
+                if url == NIKKEI:          # one table per industry
+                    found += part
+                elif len(part) >= 20:
+                    return part
+    if len(found) < 200:
+        raise ValueError("no complete ticker table")
+    return found
+
+def all_tickers():
+    found = {}
+    for name, (url, suffix) in INDICES[REGION].items():
+        try:
+            part = members(url, suffix)
+            print(name, len(part))
+            for tk in part:
+                found.setdefault(tk, []).append(name)
+        except Exception as e:
+            print("Could not read", name, e)
+    if os.path.exists("tickers.txt"):
+        with open("tickers.txt") as f:
+            for tk in f.read().upper().replace(",", " ").split():
+                found.setdefault(tk, []).append("My list")
+    return found
 
 def scores(t):
     inc, bs, cf = t.income_stmt, t.balance_sheet, t.cashflow
@@ -63,23 +114,30 @@ def returns(t):
 
 def main():
     results = []
-    tickers = sp500()
+    tickers = all_tickers()
     for n, tk in enumerate(tickers, 1):
         print(n, tk, flush=True)
         try:
             t = yf.Ticker(tk)
             d = screen(tk, t)
             i = t.info
-            d.update(name=i.get("shortName", tk), beta=i.get("beta"),
+            d.update(indices=tickers[tk], name=i.get("shortName", tk), beta=i.get("beta"),
                      dividend=bool(i.get("dividendRate")), **returns(t))
             if d["type"] == "company":
                 d.update(scores(t))
             results.append(d)
         except Exception as e:
             print("  skipped:", e)
-        time.sleep(1.5)
-    if len(results) < len(tickers) * 0.8:
+        time.sleep(1)
+    if not results or len(results) < len(tickers) * 0.8:
         raise SystemExit("Too many failures; keeping the old results.")
+    # keep the other regions' earlier results
+    if os.path.exists("results.json"):
+        with open("results.json") as f:
+            old = json.load(f)["stocks"]
+        mine = set(INDICES[REGION])
+        done = {r["ticker"] for r in results}
+        results += [r for r in old if r["ticker"] not in done and not mine & set(r.get("indices", []))]
     with open("results.json", "w") as f:
         json.dump({"updated": time.strftime("%d %B %Y"), "stocks": results}, f, default=float)
 
