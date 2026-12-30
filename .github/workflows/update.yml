@@ -1,8 +1,13 @@
 name: Update results
 on:
   workflow_dispatch:
+    inputs:
+      region:
+        description: Region to update
+        type: choice
+        options: [USA, Europe, Asia]
   schedule:
-    - cron: "0 6 * * 6"
+    - cron: "0 6 * * 6,0,1"
 permissions:
   contents: write
 jobs:
@@ -15,6 +20,8 @@ jobs:
           python-version: "3.12"
       - run: pip install yfinance pandas lxml
       - run: python build_data.py
+        env:
+          REGION: ${{ inputs.region }}
       - run: |
           git config user.name "updater"
           git config user.email "updater@users.noreply.github.com"
